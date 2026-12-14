@@ -6,12 +6,19 @@ on:
   workflow_dispatch:
     inputs:
       macos_runner:
-        description: 'Mac host (macos-15 runs the same binary under Rosetta)'
+        description: 'Host for the x86-64 build (macos-15 uses Rosetta)'
         type: choice
         options:
           - macos-15-intel
           - macos-15
         default: macos-15-intel
+      apple_runner:
+        description: 'Host for native Apple silicon'
+        type: choice
+        options:
+          - macos-15
+          - macos-26
+        default: macos-15
 
 permissions:
   contents: read
@@ -25,13 +32,13 @@ jobs:
       - name: Install toolchain
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends nasm lld brotli libbrotli-dev libsdl2-dev libgl-dev glslang-tools
+          sudo apt-get install -y --no-install-recommends nasm clang lld brotli libbrotli-dev libsdl2-dev libgl-dev glslang-tools
       - name: Cross-assemble all targets
         run: |
           nasm -v
           ld.lld --version
           brotli --version
-          make -j3 dist
+          make -j4 dist
           glslangValidator -S frag build/sky.frag
           glslangValidator -S frag build/core.min.frag
       - uses: actions/upload-artifact@v7
@@ -47,11 +54,11 @@ jobs:
       - name: Install toolchain and software renderer
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends nasm lld brotli libbrotli-dev libsdl2-dev libgl-dev libgl1-mesa-dri xvfb xauth
+          sudo apt-get install -y --no-install-recommends nasm clang lld brotli libbrotli-dev libsdl2-dev libgl-dev libgl1-mesa-dri xvfb xauth
       - name: Test the renderer, audio and motion
         run: |
           make linux
-          xvfb-run -a python3 tests/smoke.py build/dist/*linux*
+          xvfb-run -a python3 tests/smoke.py build/dist/ligeia-mare-linux-x86_64
           xvfb-run -a make check
   windows:
     needs: build
@@ -85,10 +92,61 @@ jobs:
         with:
           name: ligeia-mare
           path: build/dist
-      - name: Test the Mach-O binary with SDL2
+      - name: Check the Apple silicon package and local signing
+        run: |
+          tail -n+10 build/dist/ligeia-mare-macos-arm64 | tar -xf - -C build
+          test "$(lipo -archs build/m)" = arm64
+          codesign -s - build/m
+          codesign --verify --strict build/m
+          wc -c build/m
+      - name: Test the Intel Mach-O binary with SDL2
         run: |
           uname -m
           scripts/macos-runtime.sh
-          chmod +x build/dist/*macos*
-          otool -L build/dist/*macos*
-          DYLD_FRAMEWORK_PATH="$HOME/Library/Frameworks" python3 tests/smoke.py build/dist/*macos* small
+          chmod +x build/dist/ligeia-mare-macos-x86_64
+          otool -L build/dist/ligeia-mare-macos-x86_64
+          DYLD_FRAMEWORK_PATH="$HOME/Library/Frameworks" python3 tests/smoke.py build/dist/ligeia-mare-macos-x86_64 small
+
+  linux-arm64:
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: ligeia-mare
+          path: build/dist
+      - name: Test AArch64 ELF with Mesa
+        run: |
+          test "$(uname -m)" = aarch64
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang lld brotli libsdl2-2.0-0 libbrotli1 libgl1 libgl1-mesa-dri libglx-mesa0 xvfb xauth
+          make -j2 arm64 DIST=build/rebuilt
+          for f in build/rebuilt/*; do cmp "$f" "build/dist/$(basename "$f")"; done
+          make check-arm64
+          f=build/dist/ligeia-mare-linux-arm64
+          chmod +x "$f"
+          file "$f"
+          xvfb-run -a python3 tests/smoke.py "$f" small
+
+  macos-arm64:
+    needs: build
+    runs-on: ${{ inputs.apple_runner || 'macos-15' }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: ligeia-mare
+          path: build/dist
+      - name: Verify and run the native Apple silicon build
+        run: |
+          test "$(uname -m)" = arm64
+          scripts/macos-runtime.sh
+          f=build/dist/ligeia-mare-macos-arm64
+          chmod +x "$f"
+          tail -n+10 "$f" | tar -xf - -C build
+          test "$(lipo -archs build/m)" = arm64
+          otool -L build/m
+          DYLD_FRAMEWORK_PATH="$HOME/Library/Frameworks" python3 tests/smoke.py "$f" small

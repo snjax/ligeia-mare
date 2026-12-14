@@ -15,7 +15,9 @@ cmd = [str(Path(sys.argv[1]).resolve()), *sys.argv[2:]]
 # Apple's software renderer can spend minutes compiling the first draw.
 start = time.monotonic()
 deadline = start + (540 if sys.platform == 'darwin' else 120)
-with subprocess.Popen(cmd, env=env) as app:
+# Signal both the macOS ARM launch script and its native child.
+group = sys.platform == 'darwin'
+with subprocess.Popen(cmd, env=env, start_new_session=group) as app:
     try:
         while time.monotonic() < deadline:
             if app.poll() is not None:
@@ -30,13 +32,18 @@ with subprocess.Popen(cmd, env=env) as app:
             subprocess.run(['powershell', '-NoProfile', '-Command',
                             f'if (!(Get-Process -Id {app.pid}).CloseMainWindow()) {{exit 1}}'],
                            check=True)
+        elif group:
+            os.killpg(app.pid, signal.SIGTERM)
         else:
             app.send_signal(signal.SIGTERM)  # SDL turns SIGTERM into SDL_QUIT
         if app.wait(timeout=90):
             raise SystemExit(f'Shutdown failed with status {app.returncode}')
     finally:
         if app.poll() is None:
-            app.kill()
+            if group:
+                os.killpg(app.pid, signal.SIGKILL)
+            else:
+                app.kill()
 pcm = array('f', out.read_bytes())
 assert len(pcm) >= 96000 and len(pcm) % 2 == 0
 assert all(map(math.isfinite, pcm)), 'Invalid PCM samples'

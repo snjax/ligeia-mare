@@ -1,4 +1,6 @@
 NASM ?= nasm
+CLANG ?= clang
+MACH_LINKER ?= $(LINKER) -flavor darwin
 LINKER ?= ld.lld
 LDLIBS = --no-as-needed -lSDL2 -lGL -lbrotlidec -ldl -lc
 LDFLAGS = -L/usr/lib/x86_64-linux-gnu -L/usr/lib64 -L/usr/lib \
@@ -6,7 +8,11 @@ LDFLAGS = -L/usr/lib/x86_64-linux-gnu -L/usr/lib64 -L/usr/lib \
 WIDTH ?= 960
 HEIGHT = $$(( $(WIDTH) * 9 / 16 ))
 
+ifeq ($(shell uname -m),aarch64)
+all: linux-arm64
+else
 all: titan
+endif
 
 .DELETE_ON_ERROR:
 
@@ -90,18 +96,23 @@ check: build/sky.br build/core.br
 	$(LINKER) $(LDFLAGS) -o build/core-test build/core-test.o $(LDLIBS)
 	python3 tests/core.py
 
-# All three release targets are cross-assembled from the same sources.
+# All five release targets are cross-assembled from the same sources.
 DIST = build/dist
 LINUX = $(DIST)/ligeia-mare-linux-x86_64
 WINDOWS = $(DIST)/ligeia-mare-windows-x86_64.exe
 MACOS = $(DIST)/ligeia-mare-macos-x86_64
-.PHONY: linux windows macos dist sizes
+LINUX_ARM = $(DIST)/ligeia-mare-linux-arm64
+MACOS_ARM = $(DIST)/ligeia-mare-macos-arm64
+.PHONY: linux windows macos linux-arm64 macos-arm64 arm64 dist sizes
+linux-arm64: $(LINUX_ARM)
+macos-arm64: $(MACOS_ARM)
+arm64: linux-arm64 macos-arm64
 linux: $(LINUX)
 windows: $(WINDOWS)
 macos: $(MACOS)
 dist: sizes
-sizes: linux windows macos
-	python3 scripts/sizes.py $(LINUX) $(WINDOWS) $(MACOS)
+sizes: linux windows macos arm64
+	python3 scripts/sizes.py $(LINUX) $(WINDOWS) $(MACOS) $(LINUX_ARM) $(MACOS_ARM)
 
 $(DIST): | build
 	mkdir -p $@
@@ -143,3 +154,47 @@ screenshot:
 	mkdir -p docs
 	build/capture 38 | ffmpeg -loglevel error -y -f rawvideo -s 1600x900 -pix_fmt rgb24 -i - \
 	    -vf vflip -frames:v 1 -q:v 2 docs/saturn-in-rain.jpg
+
+# Assemble one PC-relative AArch64 scene. Only the platform wrapper,
+# symbol lookup convention and GL profile differ between the two hosts.
+ARM_SRC = ports/arm64
+ARM_ASM = $(ARM_SRC)/scene.S $(ARM_SRC)/api.inc $(ARM_SRC)/walk.inc $(ARM_SRC)/synth.inc
+ARM_LD = $(LINKER) --oformat=binary --image-base=0 -Ttext=0
+build/arm: | build
+	mkdir -p $@
+
+build/arm/scene.bin: build/sky.frag
+build/arm/mac.bin: build/core.min.frag
+build/arm/mac.bin: PLATFORM = -DAPPLE
+build/arm/scene.bin build/arm/mac.bin: $(ARM_ASM) Makefile | build/arm
+	$(CLANG) -target aarch64-linux-gnu $(PLATFORM) -c $(ARM_SRC)/scene.S -o $(@:.bin=.o)
+	$(ARM_LD) --entry=arm_scene -o $@ $(@:.bin=.o)
+	test "$$(wc -c < $@)" -le 65536
+
+build/arm/scene.br: build/arm/scene.bin
+	brotli -f -q 11 -o $@ $<
+
+$(LINUX_ARM): $(ARM_SRC)/linux.S build/arm/scene.br | $(DIST)
+	$(CLANG) -target aarch64-linux-gnu -c $< -o build/arm/linux.o
+	$(ARM_LD) -o $@ build/arm/linux.o
+	chmod +x $@
+	python3 scripts/sizes.py $@
+
+build/arm/mare: $(ARM_SRC)/mac.S build/arm/mac.bin $(ARM_SRC)/System.tbd $(ARM_SRC)/SDL2.tbd
+	$(CLANG) -target arm64-apple-macos12 -c $< -o build/arm/main.o
+	$(MACH_LINKER) -arch arm64 -platform_version macos 12 12 -no_uuid -no_function_starts \
+	    -no_exported_symbols -no_data_in_code_info -x -no_adhoc_codesign -o $@ \
+	    build/arm/main.o $(ARM_SRC)/System.tbd -needed_library $(ARM_SRC)/SDL2.tbd
+
+$(MACOS_ARM): build/arm/mare scripts/pack-macos-arm64.py | $(DIST)
+	python3 scripts/pack-macos-arm64.py $< $@
+	python3 scripts/sizes.py $@
+
+.PHONY: check-arm64
+build/arm/test: tests/arm64.S $(ARM_ASM) build/sky.frag | build/arm
+	$(CLANG) -target aarch64-linux-gnu -c $< -o build/arm/test.o
+	$(LINKER) -static --entry=test_start -o $@ build/arm/test.o
+
+check-arm64: build/arm/test
+	$(ARM_RUNNER) $<
+	@echo 'AArch64 gait, jump, footfalls and stereo synthesis OK'
