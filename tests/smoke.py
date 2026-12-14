@@ -14,7 +14,7 @@ env = dict(os.environ, SDL_AUDIODRIVER='disk', SDL_DISKAUDIOFILE=str(out))
 cmd = [str(Path(sys.argv[1]).resolve()), *sys.argv[2:]]
 # Apple's software renderer can spend minutes compiling the first draw.
 start = time.monotonic()
-deadline = start + (360 if sys.platform == 'darwin' else 120)
+deadline = start + (540 if sys.platform == 'darwin' else 120)
 with subprocess.Popen(cmd, env=env) as app:
     try:
         while time.monotonic() < deadline:

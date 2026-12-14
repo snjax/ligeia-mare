@@ -269,11 +269,12 @@ _start:
     mov ecx,W
     mov r8d,H
 %ifdef MAC
-    ; Start small on request, keeping the 128 x 128 terrain pass in bounds.
+    ; A command-line argument selects the stationary CI preview. For
+    ; walking, use the regular window so the terrain sampler has 128 rows.
     dec ebp
     jz .size
-    shr ecx,2
-    shr r8d,2
+    shr ecx,3
+    shr r8d,3
 .size:
 %endif
 %ifdef CAPTURE

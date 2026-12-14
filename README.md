@@ -68,7 +68,7 @@ chmod +x ligeia-mare-macos-x86_64
 DYLD_FRAMEWORK_PATH="$HOME/Library/Frameworks" ./ligeia-mare-macos-x86_64
 ```
 
-Append `small` to the launch command to start in a 320 × 180 window. The first frame includes shader compilation. On a macOS virtual machine with software rendering, this can take several minutes.
+The first frame includes shader compilation. On a macOS virtual machine with software rendering, this can take several minutes. The startup test appends `small` to open a 160 × 90 preview. For walking, launch without arguments or enlarge the window to at least 128 pixels in height first.
 
 ## Controls
 
@@ -131,6 +131,8 @@ xvfb-run -a make check
 `make check` uses Python 3 and GNU `timeout`. It looks for holes below the skyline in 36 telephoto views, stops a dummy audio device to test recovery, checks gait and jump height, and compares the sand after footprint expiry with an untouched reference. It also compares frames from the two OpenGL profiles at three points in the weather cycle. To run the release startup test, use `xvfb-run -a python3 tests/smoke.py ./titan`.
 
 The CI build validates both GLSL shaders with `glslangValidator`. Startup tests run the executables, wait for the first frame and a second of stereo samples, request a normal exit and check both audio channels. Windows CI uses [Mesa for Windows](https://github.com/pal1000/mesa-dist-win/releases/tag/26.3.1) for software OpenGL on a runner without a GPU. That copy of Mesa is only used for testing.
+
+The Mac test runs on Intel by default. To run the same executable under Rosetta on Apple silicon, select **Run workflow** in [Build and test](https://github.com/snjax/ligeia-mare/actions/workflows/build.yml) and choose `macos-15`.
 
 The following Linux targets use a hidden OpenGL window. The video targets require FFmpeg with libx264 and AAC encoding. Use `xvfb-run -a` before the commands on a headless machine.
 

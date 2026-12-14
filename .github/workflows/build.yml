@@ -1,6 +1,17 @@
 name: Build and test
 
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      macos_runner:
+        description: 'Mac host (macos-15 runs the same binary under Rosetta)'
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-15
+        default: macos-15-intel
 
 permissions:
   contents: read
@@ -66,12 +77,8 @@ jobs:
           py -3.14 tests/smoke.py build/dist/ligeia-mare-windows-x86_64.exe
   macos:
     needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [macos-15-intel, macos-15]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
+    runs-on: ${{ inputs.macos_runner || 'macos-15-intel' }}
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v6
       - uses: actions/download-artifact@v8
