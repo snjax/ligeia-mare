@@ -1,0 +1,87 @@
+name: Build and test
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends nasm lld brotli libbrotli-dev libsdl2-dev libgl-dev glslang-tools
+      - name: Cross-assemble all targets
+        run: |
+          nasm -v
+          ld.lld --version
+          brotli --version
+          make -j3 dist
+          glslangValidator -S frag build/sky.frag
+          glslangValidator -S frag build/core.min.frag
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ligeia-mare
+          path: build/dist/
+          if-no-files-found: error
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install toolchain and software renderer
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends nasm lld brotli libbrotli-dev libsdl2-dev libgl-dev libgl1-mesa-dri xvfb xauth
+      - name: Test the renderer, audio and motion
+        run: |
+          make linux
+          xvfb-run -a python3 tests/smoke.py build/dist/*linux*
+          xvfb-run -a make check
+  windows:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: ligeia-mare
+          path: build/dist
+      - name: Test the PE with SDL2 and software OpenGL
+        shell: pwsh
+        run: |
+          py -3.14 scripts/windows-runtime.py build/dist
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $mesa = 'https://github.com/pal1000/mesa-dist-win/releases/download/26.3.1/mesa3d-26.3.1-release-msvc.7z'
+          Invoke-WebRequest $mesa -OutFile build/mesa.7z
+          if ((Get-FileHash build/mesa.7z).Hash -ne '64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1') { throw 'Unexpected Mesa archive' }
+          7z e -obuild/dist build/mesa.7z x64/opengl32.dll x64/libgallium_wgl.dll
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:GALLIUM_DRIVER = 'llvmpipe'
+          py -3.14 tests/smoke.py build/dist/ligeia-mare-windows-x86_64.exe
+  macos:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15-intel, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: ligeia-mare
+          path: build/dist
+      - name: Test the Mach-O binary with SDL2
+        run: |
+          uname -m
+          scripts/macos-runtime.sh
+          chmod +x build/dist/*macos*
+          otool -L build/dist/*macos*
+          DYLD_FRAMEWORK_PATH="$HOME/Library/Frameworks" python3 tests/smoke.py build/dist/*macos* small

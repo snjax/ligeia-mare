@@ -1,0 +1,4 @@
+/build/
+/titan
+__pycache__/
+.DS_Store
